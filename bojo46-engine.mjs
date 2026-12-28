@@ -13,9 +13,13 @@ export const RANKS = Object.freeze([
   { rank: "11", points: 11 }, { rank: "12", points: 12 }
 ]);
 
-export function createDeck() {
+export function createDeck(playerCount = 2) {
+  if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 6) {
+    throw new Error("La mesa debe tener entre dos y seis jugadores.");
+  }
   return SUITS.flatMap(suit => RANKS.map(({ rank, points }) => ({
-    id: `${suit}-${rank}`, suit, rank, points
+    id: `${suit}-${rank}`, suit, rank,
+    points: rank === "7" && playerCount >= 6 ? 10 : points
   })));
 }
 
