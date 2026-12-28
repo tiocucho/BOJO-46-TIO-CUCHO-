@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "bojo46": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}
