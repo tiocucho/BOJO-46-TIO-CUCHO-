@@ -1,15 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDeck, scoreHand, determineWinner, calculateCommission, nextMano } from "./bojo46-engine.mjs";
+import { createDeck, sevenPointsForPlayers, scoreHand, determineWinner, calculateCommission, nextMano } from "./bojo46-engine.mjs";
 
 test("mazo español: 40 cartas, sin 8, 9 ni comodines", () => {
-  const deck = createDeck();
+  const deck = createDeck(2);
   assert.equal(deck.length, 40);
   assert.equal(new Set(deck.map(c => c.id)).size, 40);
   assert.equal(deck.some(c => ["8", "9", "comodin"].includes(c.rank)), false);
 });
-test("el 7 vale 7 puntos con 2 a 5 jugadores y 10 con 6", () => {\n  for (const count of [2,3,4,5]) assert.equal(createDeck(count).find(c=>c.rank==="7").points,7);\n  assert.equal(createDeck(6).find(c=>c.rank==="7").points,10);\n});\ntest("valores oficiales del mazo", () => {
-  const d = createDeck();
+test("valor base del 7: 7 puntos con 2 a 5 jugadores y condición especial de 10 con 6", () => {
+  for (const count of [2, 3, 4, 5]) {
+    assert.equal(sevenPointsForPlayers(count), 7);
+    assert.equal(createDeck(count).find(c => c.rank === "7").points, 7);
+  }
+  assert.equal(sevenPointsForPlayers(6), 10);
+  assert.equal(createDeck(6).find(c => c.rank === "7").points, 10);
+  assert.throws(() => sevenPointsForPlayers(1));
+  assert.throws(() => sevenPointsForPlayers(7));
+});
+test("valores oficiales del mazo", () => {
+  const d = createDeck(5);
   const card = (suit, rank) => d.find(c => c.suit === suit && c.rank === rank);
   assert.equal(card("oros", "12").points, 12);
   assert.equal(card("oros", "2").points, 12);
@@ -18,7 +28,7 @@ test("el 7 vale 7 puntos con 2 a 5 jugadores y 10 con 6", () => {\n  for (const 
   assert.equal(card("oros", "7").points, 7);
   assert.equal(card("oros", "3").points, 10);
 });
-test("suma las cartas del mismo palo y no mezcla palos", () => {
+test("suma solo las cartas del mismo palo", () => {
   const cards = [
     { id: "o1", suit: "oros", points: 12 },
     { id: "o2", suit: "oros", points: 11 },
@@ -32,7 +42,7 @@ test("si todos los palos son distintos, cuenta la carta más alta", () => {
   assert.equal(scoreHand(cards).points, 12);
   assert.equal(scoreHand(cards).mode, "high-card");
 });
-test("el empate favorece a quien está más cerca de la Mano en sentido horario", () => {
+test("el empate favorece al jugador más cercano a la Mano en sentido horario", () => {
   const result = determineWinner([{playerId:"b",points:40},{playerId:"c",points:40},{playerId:"a",points:35}], ["a","b","c"], "a");
   assert.equal(result.winnerId, "b");
 });
