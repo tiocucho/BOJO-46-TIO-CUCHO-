@@ -14,7 +14,7 @@ const RANKS = [
 const fail = (code, message) => { throw new HttpsError(code, message); };
 const authUid = req => { if (!req.auth) fail("unauthenticated","Iniciá sesión para jugar."); return req.auth.uid; };
 const roomRef = code => db.ref("bojo46/rooms/"+String(code||"").toUpperCase());
-const makeDeck = () => SUITS.flatMap(s=>RANKS.map(([rank,label,points])=>({id:s+"-"+rank,suit:s,rank,label,points})));
+const makeDeck = playerCount => SUITS.flatMap(s=>RANKS.map(([rank,label,points])=>({id:s+"-"+rank,suit:s,rank,label,points:rank==="7"&&playerCount>=6?10:points})));
 const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=crypto.randomInt(i+1);[a[i],a[j]]=[a[j],a[i]];} return a; };
 const cleanName = s => String(s||"Jugador").trim().slice(0,24) || "Jugador";
 const validCode = c => /^[A-Z0-9]{4,8}$/.test(String(c||"").toUpperCase());
@@ -80,7 +80,7 @@ exports.startHand = onCall(async req => {
     if(players.length<2||players.length>6)return;
     const ids=players.map(([id])=>id);
     const mano=room.nextMano&&ids.includes(room.nextMano)?room.nextMano:ids[0];
-    const deck=shuffle(makeDeck()), privateHands={};
+    const deck=shuffle(makeDeck(players.length)), privateHands={};
     ids.forEach(id=>{privateHands[id]=deck.splice(0,4);});
     handId=String((room.currentHand||0)+1);
     room.currentHand=Number(handId);room.state="center-payment";
