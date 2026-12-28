@@ -8,14 +8,14 @@ test("mazo español: 40 cartas, sin 8, 9 ni comodines", () => {
   assert.equal(new Set(deck.map(c => c.id)).size, 40);
   assert.equal(deck.some(c => ["8", "9", "comodin"].includes(c.rank)), false);
 });
-test("valores oficiales del mazo", () => {
+test("el 7 vale 7 puntos con 2 a 5 jugadores y 10 con 6", () => {\n  for (const count of [2,3,4,5]) assert.equal(createDeck(count).find(c=>c.rank==="7").points,7);\n  assert.equal(createDeck(6).find(c=>c.rank==="7").points,10);\n});\ntest("valores oficiales del mazo", () => {
   const d = createDeck();
   const card = (suit, rank) => d.find(c => c.suit === suit && c.rank === rank);
   assert.equal(card("oros", "12").points, 12);
   assert.equal(card("oros", "2").points, 12);
   assert.equal(card("oros", "11").points, 11);
   assert.equal(card("oros", "1").points, 11);
-  assert.equal(card("oros", "7").points, 10);
+  assert.equal(card("oros", "7").points, 7);
   assert.equal(card("oros", "3").points, 10);
 });
 test("suma las cartas del mismo palo y no mezcla palos", () => {
