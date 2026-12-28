@@ -1,0 +1,185 @@
+const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { initializeApp } = require("firebase-admin/app");
+const { getDatabase, ServerValue } = require("firebase-admin/database");
+const crypto = require("node:crypto");
+
+initializeApp();
+const db = getDatabase();
+const RATE = 0.03;
+const SUITS = ["oros", "copas", "espadas", "bastos"];
+const RANKS = [
+  ["1","As",11],["2","2",12],["3","3",10],["4","4",10],["5","5",10],
+  ["6","6",10],["7","7",10],["10","Sota",10],["11","Caballo",11],["12","Rey",12]
+];
+const fail = (code, message) => { throw new HttpsError(code, message); };
+const authUid = req => { if (!req.auth) fail("unauthenticated","Iniciá sesión para jugar."); return req.auth.uid; };
+const roomRef = code => db.ref("bojo46/rooms/"+String(code||"").toUpperCase());
+const makeDeck = () => SUITS.flatMap(s=>RANKS.map(([rank,label,points])=>({id:s+"-"+rank,suit:s,rank,label,points})));
+const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=crypto.randomInt(i+1);[a[i],a[j]]=[a[j],a[i]];} return a; };
+const cleanName = s => String(s||"Jugador").trim().slice(0,24) || "Jugador";
+const validCode = c => /^[A-Z0-9]{4,8}$/.test(String(c||"").toUpperCase());
+
+function score(cards) {
+  if (!Array.isArray(cards)||cards.length!==4) fail("failed-precondition","Cada jugador debe tener cuatro cartas.");
+  const totals={};
+  for(const c of cards) totals[c.suit]=(totals[c.suit]||0)+c.points;
+  const bestSuit=Object.entries(totals).sort((a,b)=>b[1]-a[1])[0];
+  const high=Math.max(...cards.map(c=>c.points));
+  return bestSuit[1]>=high ? bestSuit[1] : high;
+}
+function clockwise(ids, first) {
+  const i=ids.indexOf(first);
+  if(i<0) fail("failed-precondition","La Mano no está sentada en la mesa.");
+  return ids.slice(i).concat(ids.slice(0,i));
+}
+function roomData(s) { if(!s.exists()) fail("not-found","No existe esa mesa."); return s.val(); }
+function assertHost(room,uid){if(room.host!==uid)fail("permission-denied","Solo quien creó la mesa puede realizar esta acción.");}
+function assertPlayer(room,uid){if(!room.players||!room.players[uid])fail("permission-denied","No pertenecés a esta mesa.");}
+
+exports.createRoom = onCall(async req => {
+  const uid=authUid(req), code=crypto.randomBytes(3).toString("hex").toUpperCase();
+  const name=cleanName(req.data?.name), capital=Number(req.data?.capital), center=Number(req.data?.center), duration=req.data?.duration ?? 0;
+  if(!Number.isSafeInteger(capital)||capital<=0)fail("invalid-argument","Ingresá un capital inicial válido.");
+  if(!Number.isSafeInteger(center)||center<=0||center>=capital)fail("invalid-argument","El Centro debe ser positivo y menor que el capital.");
+  if(![0,15,30,45,60].includes(duration))fail("invalid-argument","Duración no válida.");
+  const ref=roomRef(code);
+  await ref.set({
+    code,host:uid,state:"lobby",createdAt:ServerValue.TIMESTAMP,
+    settings:{center,duration,maxPlayers:6,commissionRate:RATE},
+    players:{[uid]:{name,seat:0,initialCapital:capital,globalWallet:capital,tableWallet:capital,consecutiveFaults:0,totalFaults:0,joinedAt:ServerValue.TIMESTAMP}},
+    currentHand:0,history:{}
+  });
+  return {code,roomPath:"bojo46/rooms/"+code,commissionRate:RATE};
+});
+
+exports.joinRoom = onCall(async req => {
+  const uid=authUid(req), code=String(req.data?.code||"").toUpperCase();
+  if(!validCode(code))fail("invalid-argument","Código de mesa inválido.");
+  const ref=roomRef(code); let result;
+  await ref.transaction(room=>{
+    if(!room) return;
+    if(room.state!=="lobby") return;
+    room.players=room.players||{};
+    if(!room.players[uid]&&Object.keys(room.players).length>=6)return;
+    const existing=room.players[uid]||{};
+    room.players[uid]={...existing,name:cleanName(req.data?.name),seat:existing.seat??Object.keys(room.players).length,joinedAt:existing.joinedAt||Date.now()};
+    result=true;return room;
+  });
+  if(!result)fail("failed-precondition","La mesa no existe, ya comenzó o está completa.");
+  return {code};
+});
+
+exports.startHand = onCall(async req => {
+  const uid=authUid(req), code=String(req.data?.code||"").toUpperCase(), ref=roomRef(code);
+  let handId;
+  await ref.transaction(room=>{
+    if(!room)return;
+    assertHost(room,uid);
+    if(room.state!=="lobby"&&room.state!=="between-hands"&&room.state!=="showdown")return;
+    const players=Object.entries(room.players||{}).sort((a,b)=>a[1].seat-b[1].seat);
+    if(players.length<2||players.length>6)return;
+    const ids=players.map(([id])=>id);
+    const mano=room.nextMano&&ids.includes(room.nextMano)?room.nextMano:ids[0];
+    const deck=shuffle(makeDeck()), privateHands={};
+    ids.forEach(id=>{privateHands[id]=deck.splice(0,4);});
+    handId=String((room.currentHand||0)+1);
+    room.currentHand=Number(handId);room.state="center-payment";
+    room.hand={id:handId,mano,order:clockwise(ids,mano),phase:"center-payment",
+      center:room.settings.center,potA:0,potB:0,bettingMode:null,turnIndex:0,
+      startedAt:Date.now(),deadline:Date.now()+30000,paidCenter:{},discarded:{},actions:{}};
+    room.privateHands=privateHands;
+    return room;
+  });
+  if(!handId)fail("failed-precondition","No se pudo iniciar la mano. Verificá jugadores y estado de la mesa.");
+  const snap=await ref.once("value"), room=snap.val();
+  return {handId,mano:room.hand.mano,deadline:room.hand.deadline,players:room.hand.order};
+});
+
+exports.payCenter = onCall(async req => {
+  const uid=authUid(req), ref=roomRef(req.data?.code);
+  let ok=false;
+  await ref.transaction(room=>{
+    if(!room)return;
+    assertPlayer(room,uid);
+    const h=room.hand,p=room.players[uid];
+    if(!h||h.phase!=="center-payment"||h.paidCenter?.[uid])return;
+    if(p.tableWallet<h.center)return;
+    p.tableWallet-=h.center;h.potA+=h.center;h.paidCenter=h.paidCenter||{};h.paidCenter[uid]=true;
+    const ids=h.order;
+    if(ids.every(id=>h.paidCenter[id])){h.phase="opening";h.turnIndex=0;h.deadline=Date.now()+30000;room.state="playing";}
+    ok=true;return room;
+  });
+  if(!ok)fail("failed-precondition","No se pudo pagar el Centro: revisá el saldo o el estado de la mano.");
+  return {ok:true};
+});
+
+exports.playerAction = onCall(async req => {
+  const uid=authUid(req), code=String(req.data?.code||"").toUpperCase(), action=String(req.data?.action||"");
+  const amount=Number(req.data?.amount||0), ref=roomRef(code);
+  let accepted=false;
+  await ref.transaction(room=>{
+    if(!room)return;
+    assertPlayer(room,uid);
+    const h=room.hand,p=room.players[uid];
+    if(!h||!["opening","betting","discard","last-bet"].includes(h.phase))return;
+    const current=h.order[h.turnIndex%h.order.length];
+    if(current!==uid)return;
+    if(Date.now()>h.deadline)return;
+    h.actions=h.actions||{};
+    if(["pass","open","blind-open","accept","fold","raise","rebet","counter","all-in","look","discard","call-points"].indexOf(action)<0)return;
+    if(["open","blind-open","raise","rebet","counter","accept","all-in"].includes(action)){
+      if(!Number.isSafeInteger(amount)||amount<0||amount>p.tableWallet)return;
+      if(amount>0){p.tableWallet-=amount;h.potA+=amount;}
+    }
+    if(action==="fold"){p.folded=true;}
+    if(action==="look")p.hasLooked=true;
+    if(action==="discard"){
+      const ids=Array.isArray(req.data?.cardIds)?req.data.cardIds:[];
+      if(ids.length>4||new Set(ids).size!==ids.length)return;
+      const hand=room.privateHands[uid]||[];
+      if(ids.some(id=>!hand.some(c=>c.id===id)))return;
+      room.privateHands[uid]=hand.filter(c=>!ids.includes(c.id));
+      h.discarded[uid]=ids;
+    }
+    h.actions[uid]={action,amount,at:Date.now()};
+    h.turnIndex=(h.turnIndex+1)%h.order.length;h.deadline=Date.now()+30000;
+    accepted=true;return room;
+  });
+  if(!accepted)fail("failed-precondition","Acción no permitida, no es tu turno o la acción no es válida.");
+  return {ok:true};
+});
+
+exports.getMyHand = onCall(async req => {
+  const uid=authUid(req), ref=roomRef(req.data?.code), snap=await ref.once("value"), room=roomData(snap);
+  assertPlayer(room,uid);
+  return {cards:room.privateHands?.[uid]||[],hand:room.hand||null};
+});
+
+exports.resolveHand = onCall(async req => {
+  const uid=authUid(req), ref=roomRef(req.data?.code);
+  let result=null;
+  await ref.transaction(room=>{
+    if(!room)return;
+    assertHost(room,uid);
+    const h=room.hand;
+    if(!h||!["last-bet","showdown"].includes(h.phase))return;
+    const eligible=h.order.filter(id=>!room.players[id]?.folded);
+    if(!eligible.length)return;
+    const scored=eligible.map(id=>({playerId:id,points:score(room.privateHands[id]||[])}));
+    const high=Math.max(...scored.map(x=>x.points));
+    const ties=new Set(scored.filter(x=>x.points===high).map(x=>x.playerId));
+    const winner=clockwise(h.order,h.mano).find(id=>ties.has(id));
+    const totalPot=(h.potA||0)+(h.potB||0);
+    const commission=Math.floor(totalPot*RATE);
+    const payout=totalPot-commission;
+    room.players[winner].tableWallet+=payout;
+    const ledgerId=String(h.id);
+    room.commissions=room.commissions||{};
+    if(!room.commissions[ledgerId])room.commissions[ledgerId]={handId:h.id,pot:totalPot,rate:RATE,amount:commission,status:"simulation-only",createdAt:Date.now()};
+    h.result={winner,points:high,scored,potA:h.potA,potB:h.potB,commission,payout,closedAt:Date.now()};
+    h.phase="complete";room.state="between-hands";room.nextMano=h.order[(h.order.indexOf(h.mano)+1)%h.order.length];
+    result=h.result;return room;
+  });
+  if(!result)fail("failed-precondition","La mano no está lista para resolverse.");
+  return result;
+});
