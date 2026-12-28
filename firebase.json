@@ -1,0 +1,8 @@
+{
+  "functions": { "source": "functions", "runtime": "nodejs20" },
+  "database": { "rules": "bojo46-database-rules.fragment.json" },
+  "hosting": {
+    "public": ".",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**", "functions/**", "bojo46-*.json", "*.md"]
+  }
+}
