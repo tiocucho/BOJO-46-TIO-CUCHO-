@@ -7,7 +7,7 @@
 - `bojo46-engine.test.mjs`: pruebas del motor puro.
 
 ## Seguridad y estado
-Este backend es una base de desarrollo, NO una plataforma lista para dinero real. La comisión se guarda como `simulation-only`; no hay procesamiento de pagos, transferencias ni retiros.
+Este backend es una base de desarrollo, NO una plataforma lista para dinero real. La comisión fija acordada es de `2.000 Gs.` por mano completada y se guarda como `simulation-only`; no hay procesamiento de pagos, transferencias ni retiros.
 Las cartas privadas se guardan bajo `privateHands/{uid}` en la sala y solo deben entregarse mediante `getMyHand`. Las reglas de Realtime Database deben bloquear la lectura/escritura directa del cliente sobre `privateHands`, `hand`, `players/*/tableWallet`, `commissions` y el estado de juego. No sobrescribas las reglas actuales de Firebase sin integrar y revisar el archivo completo de reglas.
 
 ## Despliegue (cuando se integre la configuración existente)
