@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDeck, sevenPointsForPlayers, scoreHand, determineWinner, calculateCommission, nextMano } from "./bojo46-engine.mjs";
+import { createDeck, sevenPointsForPlayers, scoreHand, determineWinner, calculateCommission, nextMano, buildSidePots, settlePots } from "./bojo46-engine.mjs";
 
 test("mazo español: 40 cartas, sin 8, 9 ni comodines", () => {
   const deck = createDeck(2);
@@ -54,4 +54,43 @@ test("comisión fija de 2.000 Gs. solo después de completar la mano", () => {
 });
 test("la Mano rota en sentido horario", () => {
   assert.equal(nextMano(["a","b","c"], "b"), "c");
+});
+
+test("no suma palos distintos y nunca supera 46 puntos válidos", () => {
+  const cards = [
+    {id:"o1",suit:"oros",points:12},
+    {id:"o2",suit:"oros",points:12},
+    {id:"o3",suit:"oros",points:12},
+    {id:"c1",suit:"copas",points:11}
+  ];
+  const result = scoreHand(cards);
+  assert.equal(result.points, 36);
+  assert.equal(result.suit, "oros");
+});
+test("si un palo supera 46, elige la mejor combinación válida sin exceder 46", () => {
+  const cards = [
+    {id:"o1",suit:"oros",points:12},
+    {id:"o2",suit:"oros",points:12},
+    {id:"o3",suit:"oros",points:12},
+    {id:"o4",suit:"oros",points:12}
+  ];
+  assert.equal(scoreHand(cards).points, 12);
+});
+test("separación de niveles: los aportes mayores crean pozos laterales", () => {
+  const pots = buildSidePots({a:10000,b:20000,c:30000}, ["a","b","c"]);
+  assert.deepEqual(pots.map(p=>p.amount), [30000,20000,10000]);
+  assert.deepEqual(pots.map(p=>p.eligiblePlayerIds.length), [3,2,1]);
+});
+test("quien corre aporta al pozo pero no puede ganarlo", () => {
+  const pots = buildSidePots({a:10000,b:20000,c:30000}, ["b","c"]);
+  assert.equal(pots[0].amount,30000);
+  assert.deepEqual(pots[0].eligiblePlayerIds,["b","c"]);
+});
+test("cada nivel se liquida aparte y mano gana empate", () => {
+  const pots = buildSidePots({a:10000,b:20000,c:20000}, ["a","b","c"]);
+  const settled = settlePots(pots,[
+    {playerId:"a",points:30},{playerId:"b",points:40},{playerId:"c",points:40}
+  ],["a","b","c"],"a");
+  assert.equal(settled[0].winnerId,"b");
+  assert.equal(settled[1].winnerId,"b");
 });
