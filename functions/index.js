@@ -254,3 +254,27 @@ exports.resolveHand = onCall(async req => {
   if(!result)fail("failed-precondition","La mano no está lista para resolverse.");
   return result;
 });
+
+
+exports.getRoomState = onCall(async req => {
+  const uid=authUid(req), code=String(req.data?.code||"").toUpperCase();
+  if(!validCode(code))fail("invalid-argument","Código de mesa inválido.");
+  const snap=await roomRef(code).once("value"), room=roomData(snap);
+  assertPlayer(room,uid);
+  const players=Object.entries(room.players||{}).map(([id,p])=>({
+    id,name:p.name,seat:p.seat,tableWallet:p.tableWallet,
+    folded:!!p.folded,isHost:id===room.host
+  })).sort((a,b)=>a.seat-b.seat);
+  const h=room.hand||null;
+  return {
+    code:room.code,state:room.state,host:room.host===uid,
+    settings:room.settings,players,
+    hand:h?{
+      id:h.id,phase:h.phase,mano:h.mano,order:h.order,
+      center:h.center,potA:h.potA||0,potB:h.potB||0,
+      turnPlayerId:h.order?.[h.turnIndex%h.order.length]||null,
+      deadline:h.deadline,desarrePlayerId:h.desarrePlayerId||null,
+      result:h.result||null
+    }:null
+  };
+});
