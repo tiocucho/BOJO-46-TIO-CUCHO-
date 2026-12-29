@@ -9,12 +9,12 @@ const COMMISSION_GS = 2000;
 const SUITS = ["oros", "copas", "espadas", "bastos"];
 const RANKS = [
   ["1","As",11],["2","2",12],["3","3",10],["4","4",10],["5","5",10],
-  ["6","6",10],["7","7",10],["10","Sota",10],["11","Caballo",11],["12","Rey",12]
+  ["6","6",10],["7","7",7],["10","Sota",10],["11","Caballo",11],["12","Rey",12]
 ];
 const fail = (code, message) => { throw new HttpsError(code, message); };
 const authUid = req => { if (!req.auth) fail("unauthenticated","Iniciá sesión para jugar."); return req.auth.uid; };
 const roomRef = code => db.ref("bojo46/rooms/"+String(code||"").toUpperCase());
-const makeDeck = playerCount => SUITS.flatMap(s=>RANKS.map(([rank,label,points])=>({id:s+"-"+rank,suit:s,rank,label,points:rank==="7"&&playerCount>=6?10:points})));
+const makeDeck = playerCount => SUITS.flatMap(s=>RANKS.map(([rank,label,points])=>({id:s+"-"+rank,suit:s,rank,label,points:rank==="7"?(playerCount===6?10:7):points})));
 const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=crypto.randomInt(i+1);[a[i],a[j]]=[a[j],a[i]];} return a; };
 const cleanName = s => String(s||"Jugador").trim().slice(0,24) || "Jugador";
 const validCode = c => /^[A-Z0-9]{4,8}$/.test(String(c||"").toUpperCase());
@@ -49,7 +49,7 @@ exports.createRoom = onCall(async req => {
     players:{[uid]:{name,seat:0,initialCapital:capital,globalWallet:capital,tableWallet:capital,consecutiveFaults:0,totalFaults:0,joinedAt:ServerValue.TIMESTAMP}},
     currentHand:0,history:{}
   });
-  return {code,roomPath:"bojo46/rooms/"+code,commissionRate:RATE};
+  return {code,roomPath:"bojo46/rooms/"+code,commissionGs:COMMISSION_GS};
 });
 
 exports.joinRoom = onCall(async req => {
