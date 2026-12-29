@@ -5,7 +5,7 @@ const crypto = require("node:crypto");
 
 initializeApp();
 const db = getDatabase();
-const RATE = 0.03;
+const COMMISSION_GS = 2000;
 const SUITS = ["oros", "copas", "espadas", "bastos"];
 const RANKS = [
   ["1","As",11],["2","2",12],["3","3",10],["4","4",10],["5","5",10],
@@ -45,7 +45,7 @@ exports.createRoom = onCall(async req => {
   const ref=roomRef(code);
   await ref.set({
     code,host:uid,state:"lobby",createdAt:ServerValue.TIMESTAMP,
-    settings:{center,duration,maxPlayers:6,commissionRate:RATE},
+    settings:{center,duration,maxPlayers:6,commissionGs:COMMISSION_GS},
     players:{[uid]:{name,seat:0,initialCapital:capital,globalWallet:capital,tableWallet:capital,consecutiveFaults:0,totalFaults:0,joinedAt:ServerValue.TIMESTAMP}},
     currentHand:0,history:{}
   });
@@ -170,12 +170,13 @@ exports.resolveHand = onCall(async req => {
     const ties=new Set(scored.filter(x=>x.points===high).map(x=>x.playerId));
     const winner=clockwise(h.order,h.mano).find(id=>ties.has(id));
     const totalPot=(h.potA||0)+(h.potB||0);
-    const commission=Math.floor(totalPot*RATE);
+    if(totalPot<COMMISSION_GS) return;
+    const commission=COMMISSION_GS;
     const payout=totalPot-commission;
     room.players[winner].tableWallet+=payout;
     const ledgerId=String(h.id);
     room.commissions=room.commissions||{};
-    if(!room.commissions[ledgerId])room.commissions[ledgerId]={handId:h.id,pot:totalPot,rate:RATE,amount:commission,status:"simulation-only",createdAt:Date.now()};
+    if(!room.commissions[ledgerId])room.commissions[ledgerId]={handId:h.id,pot:totalPot,commissionGs:COMMISSION_GS,amount:commission,status:"simulation-only",createdAt:Date.now()};
     h.result={winner,points:high,scored,potA:h.potA,potB:h.potB,commission,payout,closedAt:Date.now()};
     h.phase="complete";room.state="between-hands";room.nextMano=h.order[(h.order.indexOf(h.mano)+1)%h.order.length];
     result=h.result;return room;
