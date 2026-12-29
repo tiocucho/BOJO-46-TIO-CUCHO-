@@ -34,22 +34,73 @@ export function scoreHand(cards) {
   if (!Array.isArray(cards) || cards.length !== 4) {
     throw new Error("Una mano debe contener exactamente cuatro cartas.");
   }
-  const bySuit = new Map();
   for (const card of cards) {
-    if (!card || !SUITS.includes(card.suit) || !Number.isFinite(card.points)) {
+    if (!card || !SUITS.includes(card.suit) || !Number.isFinite(card.points) || card.points <= 0) {
       throw new Error("La mano contiene una carta inválida.");
     }
-    bySuit.set(card.suit, (bySuit.get(card.suit) || 0) + card.points);
   }
-  const sameSuit = [...bySuit.entries()]
-    .map(([suit, points]) => ({ suit, points, cards: cards.filter(c => c.suit === suit) }))
-    .sort((a, b) => b.points - a.points);
-  const highestCard = cards.reduce((best, card) => card.points > best.points ? card : best);
-  const bestGroup = sameSuit[0];
-  if (bestGroup.points >= highestCard.points) {
-    return { points: bestGroup.points, mode: "suit", suit: bestGroup.suit, scoringCardIds: bestGroup.cards.map(c => c.id) };
+  const candidates = cards.map(card => ({
+    points: card.points, mode: "high-card", suit: card.suit, scoringCardIds: [card.id]
+  }));
+  for (const suit of SUITS) {
+    const sameSuit = cards.filter(card => card.suit === suit);
+    if (!sameSuit.length) continue;
+    const points = sameSuit.reduce((sum, card) => sum + card.points, 0);
+    if (points <= 46) candidates.push({
+      points, mode: sameSuit.length === 4 ? "flor" : "suit",
+      suit, scoringCardIds: sameSuit.map(card => card.id)
+    });
   }
-  return { points: highestCard.points, mode: "high-card", suit: highestCard.suit, scoringCardIds: [highestCard.id] };
+  candidates.sort((a, b) => b.points - a.points);
+  return candidates[0];
+}
+
+/**
+ * Construye pozos laterales por niveles de aportes.
+ * Las fichas de jugadores que corrieron permanecen en el pozo,
+ * pero esos jugadores no son elegibles para cobrarlo.
+ */
+export function buildSidePots(contributions, eligiblePlayerIds) {
+  if (!contributions || typeof contributions !== "object" || Array.isArray(contributions)) {
+    throw new Error("Los aportes deben ser un objeto por jugador.");
+  }
+  const entries = Object.entries(contributions);
+  if (!entries.length) return [];
+  for (const [id, amount] of entries) {
+    if (!id || !Number.isSafeInteger(amount) || amount < 0) {
+      throw new Error("Cada aporte debe ser un entero no negativo.");
+    }
+  }
+  const eligible = new Set(eligiblePlayerIds || []);
+  const levels = [...new Set(entries.map(([, amount]) => amount).filter(n => n > 0))].sort((a,b) => a-b);
+  let previous = 0;
+  const pots = [];
+  for (const level of levels) {
+    const contributors = entries.filter(([, amount]) => amount >= level).map(([id]) => id);
+    const amount = (level - previous) * contributors.length;
+    const eligibleIds = contributors.filter(id => eligible.has(id));
+    if (amount > 0) pots.push({
+      level, amount, contributorIds: contributors,
+      eligiblePlayerIds: eligibleIds
+    });
+    previous = level;
+  }
+  return pots;
+}
+
+/** Resuelve cada pozo de forma independiente; mano gana todos los empates. */
+export function settlePots(pots, results, seats, manoSeatId) {
+  if (!Array.isArray(pots) || !Array.isArray(results)) throw new Error("Pozos o resultados inválidos.");
+  const byPlayer = new Map(results.map(result => [result.playerId, result]));
+  return pots.map(pot => {
+    const contenders = pot.eligiblePlayerIds.map(id => byPlayer.get(id)).filter(Boolean);
+    if (!contenders.length) return { ...pot, winnerId: null, payout: 0 };
+    const high = Math.max(...contenders.map(result => result.points));
+    const tied = new Set(contenders.filter(result => result.points === high).map(result => result.playerId));
+    const order = seats.slice(seats.indexOf(manoSeatId)).concat(seats.slice(0, seats.indexOf(manoSeatId)));
+    const winnerId = order.find(id => tied.has(id));
+    return { ...pot, winnerId, winningPoints: high, payout: pot.amount };
+  });
 }
 
 /**
