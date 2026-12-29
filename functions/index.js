@@ -124,6 +124,28 @@ exports.startHand = onCall(async req => {
   return {handId,mano:room.hand.mano,deadline:room.hand.deadline,players:room.hand.order};
 });
 
+exports.declareDesarre = onCall(async req => {
+  const uid=authUid(req), ref=roomRef(req.data?.code);
+  const amount=Number(req.data?.amount);
+  let accepted=false;
+  await ref.transaction(room=>{
+    if(!room)return;
+    assertPlayer(room,uid);
+    const h=room.hand,p=room.players[uid];
+    if(!h||h.phase!=="center-payment"||h.desarrePlayerId)return;
+    if(!Number.isSafeInteger(amount)||amount<5000||amount>50000||amount%5000!==0)return;
+    if(p.tableWallet<amount)return;
+    p.tableWallet-=amount;
+    h.center=amount;h.desarrePlayerId=uid;h.desarreAmount=amount;
+    h.potA=(h.potA||0)+amount;
+    h.contributionsA=h.contributionsA||{};
+    h.contributionsA[uid]=(h.contributionsA[uid]||0)+amount;
+    h.paidCenter=h.paidCenter||{};h.paidCenter[uid]=true;
+    accepted=true;return room;
+  });
+  if(!accepted)fail("failed-precondition","No se pudo declarar el Desarre: debe ser entre 5.000 y 50.000 Gs., en múltiplos de 5.000, y solo puede haber uno por mano.");
+  return {ok:true,center:amount,desarrePlayerId:uid};
+});
 exports.payCenter = onCall(async req => {
   const uid=authUid(req), ref=roomRef(req.data?.code);
   let ok=false;
@@ -155,6 +177,7 @@ exports.playerAction = onCall(async req => {
     if(current!==uid)return;
     if(Date.now()>h.deadline)return;
     h.actions=h.actions||{};
+    if(["open","blind-open"].includes(action)&&h.desarrePlayerId&&h.desarrePlayerId!==uid)return;
     if(["pass","open","blind-open","accept","fold","raise","rebet","counter","all-in","look","discard","call-points"].indexOf(action)<0)return;
     if(["open","blind-open","raise","rebet","counter","accept","all-in"].includes(action)){
       if(!Number.isSafeInteger(amount)||amount<=0||amount>p.tableWallet)return;
