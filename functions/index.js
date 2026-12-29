@@ -35,6 +35,32 @@ function clockwise(ids, first) {
   if(i<0) fail("failed-precondition","La Mano no está sentada en la mesa.");
   return ids.slice(i).concat(ids.slice(0,i));
 }
+function buildPots(contributions, eligibleIds) {
+  const entries=Object.entries(contributions||{});
+  const levels=[...new Set(entries.map(([,v])=>v).filter(v=>Number.isSafeInteger(v)&&v>0))].sort((a,b)=>a-b);
+  const eligible=new Set(eligibleIds), pots=[];
+  let previous=0;
+  for(const level of levels){
+    const contributors=entries.filter(([,v])=>v>=level).map(([id])=>id);
+    const amount=(level-previous)*contributors.length;
+    pots.push({level,amount,contributors,eligible:contributors.filter(id=>eligible.has(id))});
+    previous=level;
+  }
+  return pots;
+}
+function settlePool(contributions, eligibleIds, scored, order, mano) {
+  const pots=buildPots(contributions,eligibleIds);
+  const scoreById=new Map(scored.map(x=>[x.playerId,x.points]));
+  const clockwiseOrder=clockwise(order,mano);
+  return pots.map(pot=>{
+    const contenders=pot.eligible.filter(id=>scoreById.has(id));
+    if(!contenders.length)return {...pot,winner:null,payout:0};
+    const high=Math.max(...contenders.map(id=>scoreById.get(id)));
+    const tied=new Set(contenders.filter(id=>scoreById.get(id)===high));
+    const winner=clockwiseOrder.find(id=>tied.has(id));
+    return {...pot,winner,winningPoints:high,payout:pot.amount};
+  });
+}
 function roomData(s) { if(!s.exists()) fail("not-found","No existe esa mesa."); return s.val(); }
 function assertHost(room,uid){if(room.host!==uid)fail("permission-denied","Solo quien creó la mesa puede realizar esta acción.");}
 function assertPlayer(room,uid){if(!room.players||!room.players[uid])fail("permission-denied","No pertenecés a esta mesa.");}
@@ -88,7 +114,7 @@ exports.startHand = onCall(async req => {
     handId=String((room.currentHand||0)+1);
     room.currentHand=Number(handId);room.state="center-payment";
     room.hand={id:handId,mano,order:clockwise(ids,mano),phase:"center-payment",
-      center:room.settings.center,potA:0,potB:0,bettingMode:null,turnIndex:0,
+      center:room.settings.center,potA:0,potB:0,contributionsA:Object.fromEntries(ids.map(id=>[id,0])),contributionsB:Object.fromEntries(ids.map(id=>[id,0])),bettingMode:null,turnIndex:0,
       startedAt:Date.now(),deadline:Date.now()+30000,paidCenter:{},discarded:{},actions:{}};
     room.privateHands=privateHands;
     return room;
@@ -107,7 +133,7 @@ exports.payCenter = onCall(async req => {
     const h=room.hand,p=room.players[uid];
     if(!h||h.phase!=="center-payment"||h.paidCenter?.[uid])return;
     if(p.tableWallet<h.center)return;
-    p.tableWallet-=h.center;h.potA+=h.center;h.paidCenter=h.paidCenter||{};h.paidCenter[uid]=true;
+    p.tableWallet-=h.center;h.potA+=h.center;h.contributionsA=h.contributionsA||{};h.contributionsA[uid]=(h.contributionsA[uid]||0)+h.center;h.paidCenter=h.paidCenter||{};h.paidCenter[uid]=true;
     const ids=h.order;
     if(ids.every(id=>h.paidCenter[id])){h.phase="opening";h.turnIndex=0;h.deadline=Date.now()+30000;room.state="playing";}
     ok=true;return room;
@@ -131,8 +157,13 @@ exports.playerAction = onCall(async req => {
     h.actions=h.actions||{};
     if(["pass","open","blind-open","accept","fold","raise","rebet","counter","all-in","look","discard","call-points"].indexOf(action)<0)return;
     if(["open","blind-open","raise","rebet","counter","accept","all-in"].includes(action)){
-      if(!Number.isSafeInteger(amount)||amount<0||amount>p.tableWallet)return;
-      if(amount>0){p.tableWallet-=amount;h.potA+=amount;}
+      if(!Number.isSafeInteger(amount)||amount<=0||amount>p.tableWallet)return;
+      const pool=req.data?.pool==="B"?"B":"A";
+      const contributionsKey=pool==="B"?"contributionsB":"contributionsA";
+      h[contributionsKey]=h[contributionsKey]||{};
+      h[contributionsKey][uid]=(h[contributionsKey][uid]||0)+amount;
+      p.tableWallet-=amount;
+      h[pool==="B"?"potB":"potA"]=(h[pool==="B"?"potB":"potA"]||0)+amount;
     }
     if(action==="fold"){p.folded=true;}
     if(action==="look")p.hasLooked=true;
@@ -169,18 +200,31 @@ exports.resolveHand = onCall(async req => {
     const eligible=h.order.filter(id=>!room.players[id]?.folded);
     if(!eligible.length)return;
     const scored=eligible.map(id=>({playerId:id,points:score(room.privateHands[id]||[])}));
-    const high=Math.max(...scored.map(x=>x.points));
-    const ties=new Set(scored.filter(x=>x.points===high).map(x=>x.playerId));
-    const winner=clockwise(h.order,h.mano).find(id=>ties.has(id));
-    const totalPot=(h.potA||0)+(h.potB||0);
+    const settledA=settlePool(h.contributionsA,eligible,scored,h.order,h.mano);
+    const settledB=settlePool(h.contributionsB,eligible,scored,h.order,h.mano);
+    const grossA=settledA.reduce((sum,pot)=>sum+pot.amount,0);
+    const grossB=settledB.reduce((sum,pot)=>sum+pot.amount,0);
+    const totalPot=grossA+grossB;
     if(totalPot<COMMISSION_GS) return;
     const commission=COMMISSION_GS;
-    const payout=totalPot-commission;
-    room.players[winner].tableWallet+=payout;
+    let commissionLeft=commission;
+    const payoutA=settledA.map(pot=>{
+      if(!pot.winner)return {...pot,commissionGs:0,netPayout:0};
+      const fee=Math.min(commissionLeft,pot.amount);commissionLeft-=fee;
+      room.players[pot.winner].tableWallet+=pot.amount-fee;
+      return {...pot,commissionGs:fee,netPayout:pot.amount-fee};
+    });
+    const payoutB=settledB.map(pot=>{
+      if(!pot.winner)return {...pot,commissionGs:0,netPayout:0};
+      const fee=Math.min(commissionLeft,pot.amount);commissionLeft-=fee;
+      room.players[pot.winner].tableWallet+=pot.amount-fee;
+      return {...pot,commissionGs:fee,netPayout:pot.amount-fee};
+    });
+    const winners=[...payoutA,...payoutB].filter(pot=>pot.winner).map(pot=>({pot:pot.level,winner:pot.winner,netPayout:pot.netPayout}));
     const ledgerId=String(h.id);
     room.commissions=room.commissions||{};
     if(!room.commissions[ledgerId])room.commissions[ledgerId]={handId:h.id,pot:totalPot,commissionGs:COMMISSION_GS,amount:commission,status:"simulation-only",createdAt:Date.now()};
-    h.result={winner,points:high,scored,potA:h.potA,potB:h.potB,commission,payout,closedAt:Date.now()};
+    h.result={scored,potA:h.potA,potB:h.potB,settledA:payoutA,settledB:payoutB,winners,commission,closedAt:Date.now()};
     h.phase="complete";room.state="between-hands";room.nextMano=h.order[(h.order.indexOf(h.mano)+1)%h.order.length];
     result=h.result;return room;
   });
