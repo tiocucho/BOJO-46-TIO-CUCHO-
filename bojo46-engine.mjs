@@ -3,7 +3,7 @@
  * Fuente: Reglamento oficial compartido por el usuario (11 apartados).
  * Este módulo NO mueve saldos ni cobra dinero: solo calcula resultados.
  */
-export const COMMISSION_RATE = 0.03;
+export const COMMISSION_GS = 2000;
 export const SUITS = Object.freeze(["oros", "copas", "espadas", "bastos"]);
 export const RANKS = Object.freeze([
   { rank: "1", points: 11 }, { rank: "2", points: 12 },
@@ -71,7 +71,8 @@ export function calculateCommission(totalPot, handCompleted) {
   if (!Number.isSafeInteger(totalPot) || totalPot < 0) {
     throw new Error("El pozo debe ser un monto entero no negativo en guaraníes.");
   }
-  return totalPot * COMMISSION_RATE;
+  if (totalPot < COMMISSION_GS) throw new Error("El pozo debe cubrir la comisión fija de 2.000 Gs.");
+  return COMMISSION_GS;
 }
 
 /** Siguiente Mano según rotación horaria, omitiendo jugadores fuera de la mesa. */
