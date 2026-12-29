@@ -154,8 +154,8 @@ exports.payCenter = onCall(async req => {
     assertPlayer(room,uid);
     const h=room.hand,p=room.players[uid];
     if(!h||h.phase!=="center-payment"||h.paidCenter?.[uid])return;
-    if(p.tableWallet<h.center)return;
-    p.tableWallet-=h.center;h.potA+=h.center;h.contributionsA=h.contributionsA||{};h.contributionsA[uid]=(h.contributionsA[uid]||0)+h.center;h.paidCenter=h.paidCenter||{};h.paidCenter[uid]=true;
+    const centerContribution=Math.min(p.tableWallet,h.center);
+    p.tableWallet-=centerContribution;h.potA+=centerContribution;h.contributionsA=h.contributionsA||{};h.contributionsA[uid]=(h.contributionsA[uid]||0)+centerContribution;h.paidCenter=h.paidCenter||{};h.paidCenter[uid]=true;
     const ids=h.order;
     if(ids.every(id=>h.paidCenter[id])){h.phase="opening";h.turnIndex=0;h.deadline=Date.now()+30000;room.state="playing";}
     ok=true;return room;
