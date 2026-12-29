@@ -46,8 +46,10 @@ test("el empate favorece al jugador más cercano a la Mano en sentido horario", 
   const result = determineWinner([{playerId:"b",points:40},{playerId:"c",points:40},{playerId:"a",points:35}], ["a","b","c"], "a");
   assert.equal(result.winnerId, "b");
 });
-test("comisión del 3% solo después de completar la mano", () => {
-  assert.equal(calculateCommission(100000, true), 3000);
+test("comisión fija de 2.000 Gs. solo después de completar la mano", () => {
+  assert.equal(calculateCommission(100000, true), 2000);
+  assert.equal(calculateCommission(250000, true), 2000);
+  assert.throws(() => calculateCommission(1000, true));
   assert.throws(() => calculateCommission(100000, false));
 });
 test("la Mano rota en sentido horario", () => {
