@@ -21,11 +21,14 @@ const validCode = c => /^[A-Z0-9]{4,8}$/.test(String(c||"").toUpperCase());
 
 function score(cards) {
   if (!Array.isArray(cards)||cards.length!==4) fail("failed-precondition","Cada jugador debe tener cuatro cartas.");
-  const totals={};
-  for(const c of cards) totals[c.suit]=(totals[c.suit]||0)+c.points;
-  const bestSuit=Object.entries(totals).sort((a,b)=>b[1]-a[1])[0];
-  const high=Math.max(...cards.map(c=>c.points));
-  return bestSuit[1]>=high ? bestSuit[1] : high;
+  const candidates=cards.map(card=>({points:card.points,suit:card.suit}));
+  for(const suit of SUITS){
+    const same=cards.filter(card=>card.suit===suit);
+    if(!same.length)continue;
+    const points=same.reduce((sum,card)=>sum+card.points,0);
+    if(points<=46)candidates.push({points,suit});
+  }
+  return Math.max(...candidates.map(x=>x.points));
 }
 function clockwise(ids, first) {
   const i=ids.indexOf(first);
