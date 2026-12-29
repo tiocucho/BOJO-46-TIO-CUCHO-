@@ -13,7 +13,14 @@ export const RANKS = Object.freeze([
   { rank: "11", points: 11 }, { rank: "12", points: 12 }
 ]);
 
-export function sevenPointsForPlayers(playerCount) {\n  if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 6) {\n    throw new Error("La mesa debe tener entre dos y seis jugadores.");\n  }\n  return playerCount === 6 ? 10 : 7;\n}\n\nexport function createDeck(playerCount = 2) {
+export function sevenPointsForPlayers(playerCount) {
+  if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 6) {
+    throw new Error("La mesa debe tener entre dos y seis jugadores.");
+  }
+  return playerCount === 6 ? 10 : 7;
+}
+
+export function createDeck(playerCount = 2) {
   if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 6) {
     throw new Error("La mesa debe tener entre dos y seis jugadores.");
   }
